@@ -13,6 +13,7 @@ import {
 } from "../../data/streamRecords";
 import { formatAssetAmount } from "../formatters";
 import { logger } from "../logger";
+import { getCachedStream, type StreamCacheFetchResult } from "./streamCache";
 
 const DEFAULT_BASE_URL = "http://localhost:8787";
 
@@ -67,6 +68,8 @@ export interface StreamsRequestOptions {
    */
   jitterRatio?: number;
 }
+
+export interface StreamCacheScope { accountId: string | null; network: string | null; }
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_RETRY_JITTER_RATIO = 0.2;
@@ -261,11 +264,14 @@ function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
  *   or HTTP / shape errors.
  * @throws {DOMException} With `name === "AbortError"` if caller aborts.
  */
-async function fetchJson<T>(
+interface FetchJsonResponse<T> { data?: T; status: number; headers: Headers; }
+
+async function fetchJsonWithMetadata<T>(
   path: string,
   init?: RequestInit,
   options: FetchJsonOptions = {},
-): Promise<T> {
+  allowNotModified = false,
+): Promise<FetchJsonResponse<T>> {
   const {
     baseUrl,
     fetchMaxRetries,
@@ -393,6 +399,10 @@ async function fetchJson<T>(
         continue;
       }
 
+      if (response.status === 304 && allowNotModified) {
+        return { status: response.status, headers: response.headers };
+      }
+
       if (!response.ok) {
         // HTTP errors (4xx / 5xx) are not transient — propagate immediately.
         throw new StreamsServiceError(
@@ -420,7 +430,7 @@ async function fetchJson<T>(
         );
       }
 
-      return (payload as { data: T }).data;
+      return { data: (payload as { data: T }).data, status: response.status, headers: response.headers };
     }
   } finally {
     if (timerId !== undefined) {
@@ -430,6 +440,11 @@ async function fetchJson<T>(
       callerSignal.removeEventListener("abort", onCallerAbort);
     }
   }
+}
+
+async function fetchJson<T>(path: string, init?: RequestInit, options: FetchJsonOptions = {}): Promise<T> {
+  const response = await fetchJsonWithMetadata<T>(path, init, options);
+  return response.data as T;
 }
 
 function metricIcon(src: string, alt: string) {
@@ -684,26 +699,59 @@ export async function getStreams(
 export async function getStreamById(
   id: string,
   signalOrOptions?: AbortSignal | StreamsRequestOptions,
+  cacheScope?: StreamCacheScope,
 ): Promise<StreamRecord | null> {
   if (typeof id !== "string" || id.length === 0) return null;
-  if (isMockMode()) {
-    return seededStreamRecords.find((record) => record.id === id) ?? null;
-  }
-  const options: StreamsRequestOptions =
-    signalOrOptions instanceof AbortSignal
-      ? { signal: signalOrOptions }
-      : signalOrOptions ?? {};
-
+  if (isMockMode()) return seededStreamRecords.find(record => record.id === id) ?? null;
+  const options: StreamsRequestOptions = signalOrOptions instanceof AbortSignal
+    ? { signal: signalOrOptions }
+    : signalOrOptions ?? {};
   const path = `/streams/${encodeURIComponent(id)}`;
-  try {
-    const raw = await fetchJson<unknown>(path, undefined, options);
-    return validateStreamEntry(raw, path);
-  } catch (error) {
-    if (error instanceof StreamsServiceError && error.status === 404) {
-      return null;
+
+  const fetchRecord = async (etag?: string, signal?: AbortSignal): Promise<StreamCacheFetchResult<StreamRecord | null>> => {
+    try {
+      const response = await fetchJsonWithMetadata<unknown>(
+        path,
+        etag
+          ? { headers: { "If-None-Match": etag } }
+          : { cache: "no-cache" },
+        { ...options, signal },
+        true,
+      );
+      if (response.status === 304) return {
+        notModified: true,
+        etag: response.headers.get("ETag"),
+        cacheControl: response.headers.get("Cache-Control"),
+      };
+      return {
+        value: validateStreamEntry(response.data, path),
+        etag: response.headers.get("ETag"),
+        cacheControl: response.headers.get("Cache-Control"),
+      };
+    } catch (error) {
+      if (error instanceof StreamsServiceError && error.status === 404) {
+        return { value: null, cacheControl: "no-store" };
+      }
+      throw error;
     }
-    throw error;
+  };
+
+  // Callers without an explicit identity stay isolated and non-persistent.
+  if (!cacheScope) {
+    const result = await fetchRecord(undefined, options.signal);
+    if (result.notModified) throw new StreamsServiceError(
+      "Stream API returned 304 without a scoped cached representation.", "http", 304,
+    );
+    return result.value ?? null;
   }
+  const { baseUrl } = readEnv();
+  const cacheKey = JSON.stringify([
+    baseUrl,
+    cacheScope.accountId?.trim().toUpperCase() || "anonymous",
+    cacheScope.network?.trim().toUpperCase() || "unknown",
+    id,
+  ]);
+  return getCachedStream(cacheKey, id, etag => fetchRecord(etag), options.signal);
 }
 
 /**

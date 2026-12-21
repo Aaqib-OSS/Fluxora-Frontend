@@ -244,7 +244,11 @@ export default function StreamDetail() {
   const { t } = useI18n();
   const { streamId } = useParams<{ streamId: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { address: accountId, connected } = useWallet();
+  const { address: accountId, connected, network, accountContextVersion } = useWallet();
+  const cacheScope = useMemo(
+    () => accountId ? { accountId, network } : undefined,
+    [accountId, network],
+  );
   const { viewers, isPresenceEnabled, updateCursor, isLoading } =
     usePresenceViewers(streamId, undefined, accountId ?? undefined);
 
@@ -443,8 +447,11 @@ export default function StreamDetail() {
     setLoading(true);
     setError(null);
 
-    getStreamById(decodeURIComponent(streamId), controller.signal)
-      .then((result) => {
+    const request = cacheScope
+      ? getStreamById(decodeURIComponent(streamId), controller.signal, cacheScope)
+      : getStreamById(decodeURIComponent(streamId), controller.signal);
+
+    request.then((result) => {
         if (!cancelled) {
           setStream(result);
           setLoading(false);
@@ -471,7 +478,7 @@ export default function StreamDetail() {
         activeCancelRef.current = null;
       }
     };
-  }, [streamId, isCompareMode]);
+  }, [streamId, isCompareMode, cacheScope, accountContextVersion]);
 
   // Best-effort, read-only verification. It never delays the API-backed page.
   useEffect(() => {
@@ -576,6 +583,9 @@ export default function StreamDetail() {
         <StreamComparePane
           leftId={decodeURIComponent(streamId)}
           rightId={decodeURIComponent(compareWithId)}
+          accountId={cacheScope?.accountId}
+          network={cacheScope?.network}
+          accountContextVersion={accountContextVersion}
           onExit={() => {
             // Remove compare param — return to single-stream view
             setSearchParams({});
@@ -630,8 +640,11 @@ export default function StreamDetail() {
       setLoading(true);
       setError(null);
 
-      getStreamById(decodeURIComponent(streamId), controller.signal)
-        .then((result) => {
+      const request = cacheScope
+        ? getStreamById(decodeURIComponent(streamId), controller.signal, cacheScope)
+        : getStreamById(decodeURIComponent(streamId), controller.signal);
+
+      request.then((result) => {
           if (!cancelled) {
             setStream(result);
             setLoading(false);

@@ -23,6 +23,7 @@ import {
 import { getFramingContext } from "../lib/embedFramingPolicy";
 import { getNetworkLabel } from "../lib/config";
 import { getExpectedStellarNetwork } from "../lib/stellarNetwork";
+import { useOptionalWallet } from "../components/wallet-connect/Walletcontext";
 
 /**
  * EmbedStreamWidget - Dedicated embed page for stream status widget
@@ -49,6 +50,11 @@ import { getExpectedStellarNetwork } from "../lib/stellarNetwork";
 export default function EmbedStreamWidget() {
   const { streamId } = useParams<{ streamId: string }>();
   const [searchParams] = useSearchParams();
+  const wallet = useOptionalWallet();
+  const accountId = wallet?.address ?? null;
+  const network = wallet?.network ?? getExpectedStellarNetwork();
+  const accountContextVersion = wallet?.accountContextVersion ?? 0;
+  const cacheScope = useMemo(() => ({ accountId, network }), [accountId, network]);
   const [stream, setStream] = useState<StreamRecord | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -134,7 +140,7 @@ export default function EmbedStreamWidget() {
     setLoading(true);
     setError(null);
     
-    getStreamById(streamId, controller.signal)
+    getStreamById(streamId, controller.signal, cacheScope)
       .then((result) => {
         if (!cancelled) {
           setStream(result);
@@ -156,7 +162,7 @@ export default function EmbedStreamWidget() {
       controller.abort();
     };
     // retryCount intentionally included so clicking retry re-runs the fetch.
-  }, [streamId, retryCount]);
+  }, [streamId, retryCount, cacheScope, accountContextVersion]);
   
   // Setup embed accessibility
   useEmbedAccessibility({

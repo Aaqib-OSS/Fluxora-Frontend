@@ -219,6 +219,7 @@ vi.mock('../components/wallet-connect/Walletcontext', () => {
       connect: vi.fn(),
       disconnect: vi.fn(),
     }),
+    useOptionalWallet: () => null,
     WalletProvider: ({ children }: any) => children,
   };
 });

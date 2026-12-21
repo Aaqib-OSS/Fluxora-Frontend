@@ -16,6 +16,7 @@ import {
 } from "@stellar/freighter-api";
 import { getOnlineStatus, useOnlineStatus } from "../../hooks/useOnlineStatus";
 import { clearAccountBrowserStorage } from "../../lib/browserStorage";
+import { invalidateStreamCache } from "../../lib/api/streamCache";
 import {
   getExpectedStellarNetwork,
   isStellarNetworkMismatch,
@@ -225,6 +226,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     next: WalletState,
     options: { broadcast: boolean; changedAt?: number } = { broadcast: true },
   ) => {
+    invalidateStreamCache();
     if (!next.connected) clearAccountBrowserStorage();
     accountChangeGenerationRef.current += 1;
     stateRef.current = next;
@@ -579,4 +581,8 @@ export function useWallet() {
   const ctx = useContext(WalletContext);
   if (!ctx) throw new Error("useWallet must be inside <WalletProvider>");
   return ctx;
+}
+
+export function useOptionalWallet() {
+  return useContext(WalletContext);
 }

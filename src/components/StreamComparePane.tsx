@@ -44,6 +44,9 @@ interface Props {
   leftId: string;
   /** ID of the stream to show in the right pane. */
   rightId: string;
+  accountId?: string | null;
+  network?: string | null;
+  accountContextVersion?: number;
   /** Called when the user exits compare mode. */
   onExit: () => void;
 }
@@ -116,7 +119,12 @@ export function countDiffs(a: StreamRecord, b: StreamRecord): number {
 
 // ── Hook: fetch a single pane ─────────────────────────────────────────────────
 
-export function usePaneStream(streamId: string): PaneResult {
+export function usePaneStream(
+  streamId: string,
+  accountId?: string | null,
+  network?: string | null,
+  accountContextVersion?: number,
+): PaneResult {
   const [state, setState] = useState<PaneState>({
     streamId,
     stream: undefined,
@@ -142,8 +150,14 @@ export function usePaneStream(streamId: string): PaneResult {
     const isCurrentSelection = () =>
       selectionRef.current === selectionId && !controller.signal.aborted;
 
-    getStreamById(decodeURIComponent(streamId), controller.signal)
-      .then((result) => {
+    const request = accountId === undefined && network === undefined
+      ? getStreamById(decodeURIComponent(streamId), controller.signal)
+      : getStreamById(decodeURIComponent(streamId), controller.signal, {
+          accountId: accountId ?? null,
+          network: network ?? null,
+        });
+
+    request.then((result) => {
         if (!isCurrentSelection()) return;
         setState({ streamId, stream: result, error: null });
       })
@@ -164,7 +178,7 @@ export function usePaneStream(streamId: string): PaneResult {
       }
       controller.abort();
     };
-  }, [streamId, retryVersion, selectionRef]);
+  }, [streamId, retryVersion, selectionRef, accountId, network, accountContextVersion]);
 
   const retry = useCallback(() => {
     setRetryVersion((version) => version + 1);
@@ -381,7 +395,9 @@ function CompareStreamPane({
 
 // ── Main component ────────────────────────────────────────────────────────────
 
-export default function StreamComparePane({ leftId, rightId, onExit }: Props) {
+export default function StreamComparePane({
+  leftId, rightId, accountId, network, accountContextVersion, onExit,
+}: Props) {
   const [ids, setIds] = useState<[string, string]>([leftId, rightId]);
   const currentDate = useTickingNow({ precision: "minute" });
 
@@ -397,8 +413,8 @@ export default function StreamComparePane({ leftId, rightId, onExit }: Props) {
     setIds([leftId, rightId]);
   }
 
-  const leftState = usePaneStream(ids[0]);
-  const rightState = usePaneStream(ids[1]);
+  const leftState = usePaneStream(ids[0], accountId, network, accountContextVersion);
+  const rightState = usePaneStream(ids[1], accountId, network, accountContextVersion);
 
   const leftStream = leftState.stream ?? null;
   const rightStream = rightState.stream ?? null;

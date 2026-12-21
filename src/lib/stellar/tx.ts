@@ -11,6 +11,7 @@ import { createConfig } from "../config";
 import { WalletProviderError } from "../../components/wallet-connect/walletProvider";
 import { getActiveWalletProvider } from "../../components/wallet-connect/walletProviders";
 import { transactionConfig } from "../transactionConfig";
+import { invalidateStreamCache } from "../api/streamCache";
 
 /**
  * Custom error class for wrapping and mapping Stellar/Soroban errors.
@@ -490,7 +491,9 @@ async function executeInvocation(
   }
 
   // 7. Poll for confirmation status
-  return await waitForTransaction(server, submitResponse.hash);
+  const confirmed = await waitForTransaction(server, submitResponse.hash);
+  invalidateStreamCache();
+  return confirmed;
 }
 
 /**

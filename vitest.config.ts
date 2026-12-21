@@ -176,8 +176,9 @@ export default defineConfig({
         "src/components/InstallPWABanner.tsx",
         // Online/offline status tracking
         "src/hooks/useOnlineStatus.ts",
-        // Streams service and Stellar transaction layer
+        // Streams service, scoped cache, and Stellar transaction layer
         "src/lib/api/streamsService.ts",
+        "src/lib/api/streamCache.ts",
         "src/lib/stellar/tx.ts",
         "src/lib/stellar/idempotency.ts",
         "src/lib/stellar/telemetry.ts",

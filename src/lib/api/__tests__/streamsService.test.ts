@@ -8,6 +8,7 @@ import {
   StreamsServiceError,
 } from "../streamsService";
 import { streamRecords } from "../../../data/streamRecords";
+import { invalidateStreamCache } from "../streamCache";
 
 const VALID_RECIPIENT = `G${"A".repeat(55)}`;
 
@@ -52,6 +53,7 @@ describe("streamsService live mode", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
+    invalidateStreamCache();
     vi.unstubAllEnvs();
     vi.stubEnv("VITE_USE_MOCKS", "false");
     vi.stubEnv("VITE_API_URL", "https://api.example.test");
@@ -60,6 +62,7 @@ describe("streamsService live mode", () => {
   });
 
   afterEach(() => {
+    invalidateStreamCache();
     vi.useRealTimers();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
@@ -155,6 +158,52 @@ describe("streamsService live mode", () => {
     expect(fetchMock.mock.calls[0]![0]).toBe(
       "https://api.example.test/streams/STR%2F1%3F",
     );
+  });
+
+  it("revalidates a scoped stream with If-None-Match and reuses its record on 304", async () => {
+    const scope = { accountId: "GACCOUNT-A", network: "TESTNET" };
+    const etag = 'W/"stream-etag-1"';
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ data: { ...VALID_RECORD, id: "STR-ETAG" } }), {
+      status: 200,
+      headers: { "Content-Type": "application/json", ETag: etag, "Cache-Control": "public, max-age=0" },
+    })).mockResolvedValueOnce(new Response(null, { status: 304, headers: { ETag: etag } }));
+    const first = await getStreamById("STR-ETAG", undefined, scope);
+    const second = await getStreamById("STR-ETAG", undefined, scope);
+    expect(second).toEqual(first);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1]?.[1]?.headers).toMatchObject({ "If-None-Match": etag });
+  });
+
+  it("asks the browser HTTP cache to revalidate when ETag is not exposed to JavaScript", async () => {
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: { ...VALID_RECORD, id: "STR-CORS" } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=0" },
+      }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: { ...VALID_RECORD, id: "STR-CORS" } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=0" },
+      }));
+
+    await getStreamById("STR-CORS", undefined, { accountId: "GACCOUNT-A", network: "TESTNET" });
+    await getStreamById("STR-CORS", undefined, { accountId: "GACCOUNT-A", network: "TESTNET" });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1]?.[1]?.cache).toBe("no-cache");
+    expect(fetchMock.mock.calls[1]?.[1]?.headers).not.toHaveProperty("If-None-Match");
+  });
+
+  it("does not reuse a cached representation across wallet accounts", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ data: { ...VALID_RECORD, id: "STR-SCOPED", name: "Account A" } }), {
+      status: 200, headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=60" },
+    })).mockResolvedValueOnce(new Response(JSON.stringify({ data: { ...VALID_RECORD, id: "STR-SCOPED", name: "Account B" } }), {
+      status: 200, headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=60" },
+    }));
+    const accountA = await getStreamById("STR-SCOPED", undefined, { accountId: "GACCOUNT-A", network: "TESTNET" });
+    const accountB = await getStreamById("STR-SCOPED", undefined, { accountId: "GACCOUNT-B", network: "TESTNET" });
+    expect(accountA?.name).toBe("Account A");
+    expect(accountB?.name).toBe("Account B");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("returns null when getStreamById receives a 404", async () => {
